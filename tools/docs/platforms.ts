@@ -1,5 +1,8 @@
 import { codeBlock } from 'common-tags';
-import { getPlatformList } from '../../lib/modules/platform/index.ts';
+import {
+  getPlatformList,
+  isPlatformExperimental,
+} from '../../lib/modules/platform/index.ts';
 import { readFile, updateFile } from '../utils/index.ts';
 import type { OpenItems } from './github-query-items.ts';
 import { generateFeatureAndBugMarkdown } from './github-query-items.ts';
@@ -17,8 +20,16 @@ export async function generatePlatforms(
       edit_url: https://github.com/renovatebot/renovate/edit/main/lib/modules/platform/${platform}/readme.md
       ---
       `;
-
     md += '\n\n';
+
+    if (isPlatformExperimental(platform)) {
+      md += codeBlock`<!-- prettier-ignore -->
+!!! warning "This feature is flagged as experimental"
+    Experimental features might be changed or even removed at any time.
+    `;
+      md += '\n\n';
+    }
+
     md += await readFile(`lib/modules/platform/${platform}/readme.md`);
     md += generateFeatureAndBugMarkdown(platformIssuesMap, platform);
 

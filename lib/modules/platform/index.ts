@@ -18,6 +18,11 @@ export type * from './types.ts';
 
 export const getPlatformList = (): string[] => Array.from(platforms.keys());
 
+export const isPlatformExperimental = (name: string): boolean => {
+  const platform = platforms.get(name as PlatformId);
+  return !!(platform as any)?.experimental;
+};
+
 let _platform: Platform | undefined;
 
 const handler: ProxyHandler<Platform> = {
