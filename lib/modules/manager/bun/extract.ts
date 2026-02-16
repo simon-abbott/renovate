@@ -1,10 +1,13 @@
 import { isArray, isString } from '@sindresorhus/is';
+import { GlobalConfig } from '../../../config/global.ts';
 import { logger } from '../../../logger/index.ts';
 import {
+  findLocalSiblingOrParent,
   getParentDir,
   getSiblingFileName,
   readLocalFile,
 } from '../../../util/fs/index.ts';
+import { newlineRegex, regEx } from '../../../util/regex.ts';
 
 import { extractPackageJson } from '../npm/extract/common/package-file.ts';
 import type { NpmPackage } from '../npm/extract/types.ts';
@@ -20,6 +23,7 @@ function matchesFileName(fileNameWithPath: string, fileName: string): boolean {
 
 export async function processPackageFile(
   packageFile: string,
+  config: ExtractConfig,
 ): Promise<PackageFile | null> {
   const fileContent = await readLocalFile(packageFile, 'utf8');
   if (!fileContent) {
@@ -38,9 +42,53 @@ export async function processPackageFile(
     logger.debug({ packageFile }, 'No dependencies found');
     return null;
   }
+
+  let npmrc: string | undefined;
+  const npmrcFileName = await findLocalSiblingOrParent(packageFile, '.npmrc');
+  if (npmrcFileName) {
+    let repoNpmrc = await readLocalFile(npmrcFileName, 'utf8');
+    if (isString(repoNpmrc)) {
+      if (isString(config.npmrc) && !config.npmrcMerge) {
+        logger.debug(
+          { npmrcFileName },
+          'Repo .npmrc file is ignored due to config.npmrc with config.npmrcMerge=false',
+        );
+        npmrc = config.npmrc;
+      } else {
+        npmrc = config.npmrc ?? '';
+        if (npmrc.length) {
+          if (!npmrc.endsWith('\n')) {
+            npmrc += '\n';
+          }
+        }
+        if (repoNpmrc?.includes('package-lock')) {
+          logger.debug('Stripping package-lock setting from .npmrc');
+          repoNpmrc = repoNpmrc.replace(
+            regEx(/(^|\n)package-lock.*?(\n|$)/g),
+            '\n',
+          );
+        }
+        if (repoNpmrc.includes('=${') && !GlobalConfig.get('exposeAllEnv')) {
+          logger.debug(
+            { npmrcFileName },
+            'Stripping .npmrc file of lines with variables',
+          );
+          repoNpmrc = repoNpmrc
+            .split(newlineRegex)
+            .filter((line) => !line.includes('=${'))
+            .join('\n');
+        }
+        npmrc += repoNpmrc;
+      }
+    }
+  } else if (isString(config.npmrc)) {
+    npmrc = config.npmrc;
+  }
+
   return {
     ...result,
     packageFile,
+    npmrc,
   };
 }
 export async function extractAllPackageFiles(
@@ -61,7 +109,7 @@ export async function extractAllPackageFiles(
   );
   for (const lockFile of allLockFiles) {
     const packageFile = getSiblingFileName(lockFile, 'package.json');
-    const res = await processPackageFile(packageFile);
+    const res = await processPackageFile(packageFile, config);
     if (res) {
       packageFiles.push({ ...res, lockFiles: [lockFile] });
     }
@@ -82,7 +130,7 @@ export async function extractAllPackageFiles(
     if (workspacePackageFiles.length) {
       logger.debug({ workspacePackageFiles }, 'Found bun workspace files');
       for (const workspaceFile of workspacePackageFiles) {
-        const res = await processPackageFile(workspaceFile);
+        const res = await processPackageFile(workspaceFile, config);
         if (res) {
           packageFiles.push({ ...res, lockFiles: [lockFile] });
         }
